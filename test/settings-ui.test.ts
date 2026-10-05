@@ -46,7 +46,15 @@ function selectIcon(state: ReturnType<typeof createSettingsUi>, id: string) {
 }
 
 test("root rows and keyboard routing are exact and deterministic", () => {
-  assert.deepEqual(ROOT_ROWS.map(({ label }) => label), ["Statusline & Providers", "Display", "Icons", "Reset all settings to default"]);
+  assert.deepEqual(ROOT_ROWS.map(({ label }) => label), ["Statusline & Providers", "Display", "Icons", "Export settings (copy saved JSON)", "Import settings (file path or JSON)", "Reset all settings to default"]);
+  for (const action of ["export", "import"] as const) {
+    const state = createSettingsUi(DEFAULT_STATUSLINE_SETTINGS);
+    state.selected = ROOT_ROWS.findIndex((row) => row.id === action);
+    state.draft.enabled = false;
+    const result = routeSettingsKey(state, "Enter");
+    assert.equal(result.action, action);
+    assert.equal(result.state, state, "transfer actions must not discard the draft before confirmation");
+  }
 
   const initial = createSettingsUi(DEFAULT_STATUSLINE_SETTINGS);
   assert.equal(routeSettingsKey(initial, "ArrowUp").state.selected, 0);

@@ -139,7 +139,7 @@ function liveSources(
     const health = providers.health?.[provider];
     if (windows.length && (!health || health.state === "fresh")) return [{ provider, windows, freshness: usageFreshness(health?.updatedAt ?? 0, health?.cached ?? false, live.runtime.now) }];
     const reason = provider === "anthropic" && providers.capabilities[provider]?.billing !== "subscription" ? "log in" : health?.reason;
-    const placeholder = missingUsageLabel(settings, provider, reason);
+    const placeholder = missingUsageLabel(settings, provider, reason, providers.capabilities[provider]?.billing);
     return placeholder ? [{ provider, windows: [], placeholder }] : [];
   });
 }
@@ -158,7 +158,7 @@ function resolveCurrentPreview(input: PreviewInput): { label: string; ctx: Resol
     return {
       label: "Current session preview",
       ctx: { capability: live.capability, runtime: { ...live.runtime, activeProviderHasRow,
-        sessionPlaceholder: activeProviderHasRow ? "" : live.runtime.sessionPlaceholder ?? (liveProvider && live.capability && live.capability.quotaSupport !== "none" ? missingUsageLabel(settings, liveProvider) : ""),
+        sessionPlaceholder: activeProviderHasRow ? "" : live.runtime.sessionPlaceholder ?? (liveProvider && live.capability && live.capability.quotaSupport !== "none" ? missingUsageLabel(settings, liveProvider, undefined, live.capability.billing) : ""),
       } },
       sources,
     };

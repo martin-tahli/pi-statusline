@@ -19,7 +19,8 @@ import {
 } from "../src/settings/runtime.ts";
 import type { ResolutionContext } from "../src/settings/resolve.ts";
 import { saveStatuslineSettings } from "../src/settings/storage.ts";
-import { createSettingsUi, renderSettingsWindow, resolveDirtyChoice, routeSettingsKey } from "../src/settings/ui.ts";
+import { createSettingsUi, isDirty, renderSettingsWindow, resolveDirtyChoice, routeSettingsKey } from "../src/settings/ui.ts";
+import { exportStatuslineSettings, importStatuslineSettings } from "../src/settings/transfer.ts";
 import type { ProviderUiContext } from "../src/settings/provider-ui.ts";
 import { discoverProviders, type ModelRegistryLike } from "../src/settings/providers/discovery.ts";
 import { deriveCapability, type ProviderCapability } from "../src/settings/providers/capabilities.ts";
@@ -169,6 +170,13 @@ export default function statusline(
     if (!registry.getAvailable) return isAnthropicOAuth(ctx) ? ctx.model : undefined;
     const model = findAvailableModel(ctx, "anthropic");
     return model && ctx.modelRegistry.isUsingOAuth(model) ? model : undefined;
+  };
+
+  const providerMissingUsage = (ctx: ExtensionContext, provider: string, reason?: string) => {
+    if (getAdapter(provider).support === "none") return "";
+    const model = findAvailableModel(ctx, provider);
+    const billing = model ? billingMode(isLocalEndpoint(model.baseUrl), provider === "openai-codex" || ctx.modelRegistry.isUsingOAuth(model)) : undefined;
+    return missingUsageLabel(settings, provider, reason, billing);
   };
 
   const codexAccountId = (token: string): string | undefined => {
@@ -403,17 +411,17 @@ export default function statusline(
             if (p === "anthropic") {
               const registry = ctx.modelRegistry as unknown as { getAvailable?: () => Array<{ provider: string }> };
               if (registry.getAvailable) {
-                return [{ provider: p, windows: [], placeholder: missingUsageLabel(settings, p, anthropicOAuthModel(ctx) ? "usage unavailable" : "log in") }];
+                return [{ provider: p, windows: [], placeholder: providerMissingUsage(ctx, p, anthropicOAuthModel(ctx) ? "usage unavailable" : "log in") }];
               }
             }
-            return [{ provider: p, windows: [], placeholder: missingUsageLabel(settings, p, health?.reason) }];
+            return [{ provider: p, windows: [], placeholder: providerMissingUsage(ctx, p, health?.reason) }];
           }) : [];
           const accounts = provider ? accountSnapshots.get(provider) : undefined;
           const activeAccount = accounts?.accounts.find((account) => account.active);
           const activeProviderHasRow = providerHasRow(settings, sources, provider);
           const sessionPlaceholder = !activeProviderHasRow && provider && (accounts || getAdapter(provider).support !== "none")
             && resolveProviderMissingDataPolicy(settings, provider) !== "hide"
-            ? theme.fg("muted", missingUsageLabel(settings, provider)) : "";
+            ? theme.fg("muted", providerMissingUsage(ctx, provider)) : "";
           lastRenderedTime = tickLabel();
           const line = renderMainLine(settings, {
             cwd: ctx.cwd,
@@ -520,7 +528,7 @@ export default function statusline(
     requestRender?.();
   };
 
-  const openSettingsApp = (ctx: ExtensionContext) => {
+  const openSettingsApp = async (ctx: ExtensionContext) => {
     const epoch = sessionEpoch;
     const previewCapability = () => ctx.model?.provider ? buildProviderContext(ctx).capabilities[ctx.model.provider] : undefined;
     // Live snapshot of the current session, fed to the in-app preview so it shows exactly what the
@@ -565,73 +573,82 @@ export default function statusline(
     };
     // The live footer would duplicate the preview's clock; hide it while settings are open so there
     // is exactly one statusline on screen — the interactive preview. Restored on close.
-    const footerWasEnabled = settings.enabled;
-    settingsOverlayOpen = true;
-    if (footerWasEnabled) ctx.ui.setFooter(() => ({ render: () => [], invalidate() {} }));
-    return ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
-      let state = createSettingsUi(settings);
-      let finished = false;
-      let saving = false;
-      // Re-render every second so the preview's clock ticks live (the footer's own tick is gone).
-      const previewTick = setInterval(() => tui.requestRender(), 1_000);
-      previewTick.unref?.();
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        clearInterval(previewTick);
+    let state = createSettingsUi(settings);
+    for (;;) {
+      settingsOverlayOpen = true;
+      if (settings.enabled) ctx.ui.setFooter(() => ({ render: () => [], invalidate() {} }));
+      const action = await ctx.ui.custom<"close" | "export" | "import">((tui, theme, _keybindings, done) => {
+        let finished = false;
+        let saving = false;
+        // Re-render every second so the preview's clock ticks live (the footer's own tick is gone).
+        const previewTick = setInterval(() => tui.requestRender(), 1_000);
+        previewTick.unref?.();
+        const finish = (action: "close" | "export" | "import" = "close") => {
+          if (finished) return;
+          finished = true;
+          clearInterval(previewTick);
+          settingsOverlayOpen = false;
+          if (settings.enabled) installFooter(ctx);
+          else ctx.ui.setFooter(undefined);
+          done(action);
+        };
+        return {
+          invalidate() {},
+          dispose() { clearInterval(previewTick); },
+          render: (width: number) => {
+            const rows = tui.terminal?.rows;
+            return renderSettingsWindow(state, { width, providers: buildProviderContext(ctx), viewportRows: rows ? rows - 2 : undefined, current: currentPreviewContext(state.draft), theme });
+          },
+          handleInput(data: string) {
+            const key = translateKey(data);
+            if (!key || saving) return;
+            if (state.confirmClose || key === "Ctrl+S") {
+              const choice = key === "Ctrl+S" ? "save" : key === "s" || key === "S" ? "save"
+                : key === "d" || key === "D" ? "discard"
+                : key === "c" || key === "C" || key === "Escape" ? "cancel"
+                : undefined;
+              if (!choice) return;
+              saving = true;
+              void resolveDirtyChoice(state, choice, (draft) => commitSettings(draft, ctx)).then((result) => {
+                saving = false;
+                state = result.state;
+                if (result.action === "close") finish();
+                tui.requestRender();
+              });
+              return;
+            }
+            const result = routeSettingsKey(state, key, buildProviderContext(ctx));
+            state = result.state;
+            if (result.effect?.type === "refresh-provider") {
+              if (accountSnapshots.has(result.effect.providerId)) {
+                pi.events?.emit("statusline:accounts:request", { provider: result.effect.providerId });
+                void syncAccounts(ctx);
+              } else void providerRefresh?.refresh(result.effect.providerId);
+            }
+            if (result.action === "close" || result.action === "export" || result.action === "import") finish(result.action);
+            tui.requestRender();
+          },
+        };
+      }, {
+        overlay: true,
+        overlayOptions: { width: "80%", anchor: "center", margin: 1 },
+      }).finally(() => {
+        if (!settingsOverlayOpen) return;
         settingsOverlayOpen = false;
-        if (settings.enabled) installFooter(ctx);
-        else ctx.ui.setFooter(undefined);
-        done();
-      };
-      return {
-        invalidate() {},
-        dispose() { clearInterval(previewTick); },
-        render: (width: number) => {
-          const rows = tui.terminal?.rows;
-          return renderSettingsWindow(state, { width, providers: buildProviderContext(ctx), viewportRows: rows ? rows - 2 : undefined, current: currentPreviewContext(state.draft), theme });
-        },
-        handleInput(data: string) {
-          const key = translateKey(data);
-          if (!key || saving) return;
-          if (state.confirmClose || key === "Ctrl+S") {
-            const choice = key === "Ctrl+S" ? "save" : key === "s" || key === "S" ? "save"
-              : key === "d" || key === "D" ? "discard"
-              : key === "c" || key === "C" || key === "Escape" ? "cancel"
-              : undefined;
-            if (!choice) return;
-            saving = true;
-            void resolveDirtyChoice(state, choice, (draft) => commitSettings(draft, ctx)).then((result) => {
-              saving = false;
-              state = result.state;
-              if (result.action === "close") finish();
-              tui.requestRender();
-            });
-            return;
-          }
-          const result = routeSettingsKey(state, key, buildProviderContext(ctx));
-          state = result.state;
-          if (result.effect?.type === "refresh-provider") {
-            if (accountSnapshots.has(result.effect.providerId)) {
-              pi.events?.emit("statusline:accounts:request", { provider: result.effect.providerId });
-              void syncAccounts(ctx);
-            } else void providerRefresh?.refresh(result.effect.providerId);
-          }
-          if (result.action === "close") finish();
-          tui.requestRender();
-        },
-      };
-    }, {
-      overlay: true,
-      overlayOptions: { width: "80%", anchor: "center", margin: 1 },
-    }).finally(() => {
-      if (!settingsOverlayOpen) return;
-      settingsOverlayOpen = false;
-      if (isCurrentSession(epoch)) {
-        if (settings.enabled) installFooter(ctx);
-        else ctx.ui.setFooter(undefined);
+        if (isCurrentSession(epoch)) {
+          if (settings.enabled) installFooter(ctx);
+          else ctx.ui.setFooter(undefined);
+        }
+      });
+      if (!isCurrentSession(epoch) || !action || action === "close") return;
+      if (action === "export") await exportStatuslineSettings(ctx, settingsPath);
+      else if (await importStatuslineSettings(ctx, settingsPath, (draft) => {
+        if (!isCurrentSession(epoch)) throw new Error("Session changed; reopen statusline settings.");
+        commitSettings(draft, ctx);
+      }, isDirty(state))) {
+        state = { ...createSettingsUi(settings), selected: state.selected };
       }
-    });
+    }
   };
 
   pi.registerCommand("statusline", {

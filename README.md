@@ -22,7 +22,10 @@ Run `/statusline` in Pi's interactive terminal. The command takes no arguments; 
 
 Use arrows to navigate, Enter to open a category, and Escape to go back. Home/End jump to the first/last control; Page Up/Down move eight rows. Text controls accept case-sensitive characters and emoji; Backspace removes a whole character. **Ctrl+S saves and closes from any screen.**
 
-Edits affect a draft and its preview; only **Save** writes them. Escape with unsaved edits offers Save / Discard / Cancel. Save writes the file before activating settings, so a write failure leaves live settings unchanged. Settings persist in `~/.pi/agent/statusline.json`. Legacy documents migrate on load and become durable on the next save. Future-version documents render through a safe compatible view but remain read-only and are not overwritten.
+Edits affect a draft and its preview; only **Save** writes them. Escape with unsaved edits offers Save / Discard / Cancel.
+
+**Export settings** copies the saved statusline JSON (not unsaved edits) to the terminal clipboard and shows its file path. **Import settings** accepts pasted JSON or a file path, confirms replacement, creates a timestamped `.bak` when a previous file exists, then atomically saves and applies the imported settings immediately. Cancellation or failure preserves your draft. These actions only transfer statusline settings, never Pi or ce-workflow settings.
+Save writes the file before activating settings, so a write failure leaves live settings unchanged. Settings persist in `~/.pi/agent/statusline.json`. Legacy documents migrate on load and become durable on the next save. Future-version documents render through a safe compatible view but remain read-only and are not overwritten.
 
 ### Progressive detail
 
@@ -66,7 +69,7 @@ The Providers screen lists Pi's available authenticated models, preserving saved
 |---|---|
 | Anthropic OAuth | Subscription usage endpoint and response headers; available 5-hour/weekly windows |
 | OpenAI Codex | ChatGPT account usage; windows labeled by reported duration |
-| OpenRouter | `GET /api/v1/key` with Pi's regular API key; finite **key budget**, not account-wide credits. Unlimited/missing limits do not become a fake percentage. Detailed mode shows available USD used/remaining amounts. |
+| OpenRouter | `GET /api/v1/key` with Pi's regular API key; finite **key budget**, not account-wide credits. Unlimited/missing limits do not become a fake percentage or a “usage unavailable” row. API-only/local providers do not show missing subscription-quota notices; actual finite budgets still render. API-authenticated subscriptions such as Z.AI Coding Plans retain their quota notices. Detailed mode shows available USD used/remaining amounts. |
 | Z.AI | Best-effort, undocumented `GET https://api.z.ai/api/monitor/usage/quota/limit` |
 | Other providers | Listed with a sanitized unavailable reason when no quota adapter exists |
 

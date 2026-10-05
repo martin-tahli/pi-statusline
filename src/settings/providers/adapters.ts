@@ -23,6 +23,8 @@ export interface AdapterContext {
 export interface QuotaAdapter {
   id: string;
   support: AdapterSupport;
+  /** Subscription quotas available with API-key authentication (Coding Plans). */
+  apiSubscriptionQuota?: boolean;
   /** Sanitized, UI-safe reason shown when quota is unavailable (no secrets). */
   reason?: string;
   /** Best-effort quota refresh; may throw a sanitized denial/backoff signal, never raw data. */
@@ -94,6 +96,7 @@ const zaiAdapter: QuotaAdapter = {
   id: "zai",
   support: "best-effort",
   reason: "usage is best-effort for Z.AI",
+  apiSubscriptionQuota: true,
   refresh: async (ctx, signal) => {
     const token = ctx.getToken ? await ctx.getToken().catch(() => undefined) : undefined;
     if (!token) return [];

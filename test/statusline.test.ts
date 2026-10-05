@@ -171,7 +171,7 @@ test("loads Anthropic limits at session start", async () => {
     return {
       ok: true,
       json: async () => ({
-        five_hour: { utilization: 23, resets_at: new Date(Date.now() + 3_600_000).toISOString() },
+        five_hour: { utilization: 0, resets_at: null },
         seven_day: { utilization: 41, resets_at: new Date(Date.now() + 86_400_000).toISOString() },
       }),
     } as Response;
@@ -210,7 +210,8 @@ test("loads Anthropic limits at session start", async () => {
     assert.equal(request?.[0], "https://api.anthropic.com/api/oauth/usage");
     assert.equal((request?.[1]?.headers as Record<string, string>)["anthropic-beta"], "oauth-2025-04-20");
     const line = footer!.render(500)[0]!;
-    assert.ok(line.includes("5h ╺"));
+    assert.ok(line.includes("5h ╶"));
+    assert.ok(line.includes("0% used"), "a reset 5h window stays visible at zero");
     assert.ok(line.includes("wk ╺"));
     assert.equal(entries.length, 0, "unscoped quota is not persisted in session history");
   } finally {
@@ -669,7 +670,7 @@ test("keeps active quota on the session line when provider tracking is disabled"
 
 // Harness for the /statusline command: registers the extension, drives the settings app through
 // the stubbed ctx.ui.custom, and exposes the captured component + notifications.
-function settingsHarness(options: { mode?: string; settingsPath?: string } = {}) {
+function settingsHarness(options: { mode?: string; settingsPath?: string; interactive?: boolean; importInput?: string; importConfirmed?: boolean } = {}) {
   const handlers = new Map<string, (...args: any[]) => unknown>();
   const notifications: Array<[string, string]> = [];
   const doneResults: unknown[] = [];
@@ -699,10 +700,17 @@ function settingsHarness(options: { mode?: string; settingsPath?: string } = {})
     ui: {
       setFooter: (factory: unknown) => footerStates.push(Boolean(factory)),
       notify: (message: string, level: string) => notifications.push([message, level]),
+      editor: async () => options.importInput,
+      confirm: async () => options.importConfirmed ?? true,
       custom: (factory: any) => {
         customCount++;
-        component = factory({ requestRender: () => {} }, {}, {}, (result: unknown) => doneResults.push(result ?? null));
-        return Promise.resolve();
+        let finish: ((result: unknown) => void) | undefined;
+        const pending = options.interactive ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve();
+        component = factory({ requestRender: () => {} }, {}, {}, (result: unknown) => {
+          doneResults.push(result ?? null);
+          finish?.(result);
+        });
+        return pending;
       },
     },
   } as never;
@@ -800,6 +808,32 @@ test("saving a changed draft persists it; discarding leaves the file untouched",
   assert.equal(d.doneResults.length, 1, "discard closes the app without saving");
 });
 
+test("import exits the overlay for confirmation, applies settings, and returns with a clean or preserved draft", async () => {
+  for (const confirmed of [false, true]) {
+    const path = join(cacheRoot, `import-flow-${confirmed}.json`);
+    writeFileSync(path, JSON.stringify({ version: 1, enabled: true }));
+    const h = settingsHarness({ settingsPath: path, interactive: true, importConfirmed: confirmed,
+      importInput: JSON.stringify({ version: 1, enabled: true, separators: { main: "IMPORTED" } }) });
+    await h.handlers.get("session_start")!({}, h.ctx);
+    const pending = h.commandDef.handler("", h.ctx);
+    h.component.handleInput!(K.enter);
+    h.component.handleInput!(K.space); // dirty draft: disabled
+    h.component.handleInput!(K.escape);
+    for (let i = 0; i < 4; i++) h.component.handleInput!(K.down);
+    h.component.handleInput!(K.enter); // Import settings
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(h.customCount, 2, "must reopen the settings overlay after the built-in dialog");
+    assert.equal(h.doneResults[0], "import");
+    assert.equal(JSON.parse(readFileSync(path, "utf8")).separators?.main, confirmed ? "IMPORTED" : undefined);
+    assert.equal(h.component.render(100).some((line) => line.includes("— unsaved")), !confirmed);
+    h.component.handleInput!(K.escape);
+    if (!confirmed) h.component.handleInput!(K.discard);
+    await pending;
+    assert.equal(h.footerStates.at(-1), true, "footer must be restored on final close");
+    await h.handlers.get("session_shutdown")!({}, h.ctx);
+  }
+});
+
 test("an injected storage failure leaves the settings file unwritten and the save path uncommitted", async () => {
   const blocked = join(cacheRoot, "blocked-file");
   writeFileSync(blocked, "not a directory");
@@ -856,6 +890,7 @@ test("tracks every selected provider's usage simultaneously, not just the active
         getAvailable: () => [
           { provider: "anthropic", id: "claude" },
           { provider: "openai-codex", id: "gpt-5-codex", baseUrl: "https://chatgpt.com/backend-api/codex" },
+          { provider: "openrouter", id: "api-model" },
         ],
       },
       getContextUsage: () => undefined,
@@ -875,9 +910,11 @@ test("tracks every selected provider's usage simultaneously, not just the active
 
     statusline(pi, testCache(), testSettings({ providers: { scope: "selected" } }));
     await handlers.get("session_start")!({}, ctx);
+    assert.equal(footer!.render(500).some((line) => line.includes("openrouter usage unavailable")), false, "API-only loading must not show a subscription placeholder");
     await new Promise<void>((resolve) => setImmediate(resolve));
     await new Promise<void>((resolve) => setImmediate(resolve));
     const lines = footer!.render(500);
+    assert.equal(lines.some((line) => line.startsWith("openrouter")), false, "API key without a budget must not create a provider row");
     assert.ok(lines.some((line) => line.includes("anthropic") && line.includes("5h")), `expected an anthropic row despite Codex being active, got: ${JSON.stringify(lines)}`);
     assert.ok(lines.some((line) => line.includes("openai-codex")), `expected an openai-codex row, got: ${JSON.stringify(lines)}`);
   } finally {

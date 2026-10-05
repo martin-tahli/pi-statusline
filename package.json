@@ -1,6 +1,6 @@
 {
   "name": "@shvax/pi-statusline",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Configurable status footer with provider and account usage for pi",
   "type": "module",
   "license": "MIT",

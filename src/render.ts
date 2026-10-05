@@ -16,6 +16,8 @@ import { estimateTokens, type ThroughputLevel } from "./throughput.ts";
 import type { RateLimitWindow } from "./ratelimit.ts";
 import type { ResetFormat, StatuslineSettings } from "./settings/schema.ts";
 import { resolveProviderMissingDataPolicy } from "./settings/refresh.ts";
+import type { ProviderBilling } from "./settings/providers/capabilities.ts";
+import { getAdapter } from "./settings/providers/adapters.ts";
 import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 
 /**
@@ -220,7 +222,9 @@ function compactSessionBar(settings: StatuslineSettings, provider: string | unde
 }
 
 /** Missing values never masquerade as a zero quota. */
-export function missingUsageLabel(settings: StatuslineSettings, provider: string, reason = "usage unavailable"): string {
+export function missingUsageLabel(settings: StatuslineSettings, provider: string, reason = "usage unavailable", billing?: ProviderBilling): string {
+  // Ordinary API keys/local models have no subscription quota; Coding Plans can.
+  if (billing === "local" || (billing === "api" && !getAdapter(provider).apiSubscriptionQuota)) return "";
   switch (resolveProviderMissingDataPolicy(settings, provider)) {
     case "hide": return "";
     case "na": return "N/A";

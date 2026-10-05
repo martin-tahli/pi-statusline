@@ -92,6 +92,28 @@ test("preview reflects draft extras (session elapsed) before saving", () => {
   assert.ok(onJoined.includes("elapsed"), `sessionElapsed on must show elapsed in the preview: ${onJoined}`);
 });
 
+test("API previews omit missing subscription quotas but preserve actual key budgets", () => {
+  const cap: ProviderCapability = { ...subscriptionCap, billing: "api", quotaSupport: "best-effort" };
+  const context: ProviderUiContext = {
+    descriptors: [{ id: "openrouter", displayName: "OpenRouter", provenance: ["available"], available: true, authenticated: true, models: [{ provider: "openrouter" }] }],
+    capabilities: { openrouter: cap },
+    health: { openrouter: { state: "unknown", reason: "usage unavailable" } },
+    windows: {}, activeProvider: "openrouter",
+  };
+  const current: ResolutionContext = { capability: cap, runtime: { activeProvider: "openrouter", model: { id: "api-model", provider: "openrouter" } } };
+  const settings = reconcileProviders(DEFAULT_STATUSLINE_SETTINGS, { getAvailable: () => [{ provider: "openrouter" }] });
+  for (const enabled of [true, false]) {
+    settings.providers.enabled = enabled;
+    const preview = renderPreview({ settings, mode: "current", width: 200, current, providers: context }).join("\n");
+    assert.equal(preview.includes("usage unavailable"), false, preview);
+  }
+  settings.providers.enabled = true;
+  context.windows = { openrouter: [{ key: "key-budget", label: "budget", used: 0.3, unit: "USD" }] };
+  context.health = { openrouter: { state: "fresh" } };
+  const preview = renderPreview({ settings, mode: "current", width: 200, current, providers: context }).join("\n");
+  assert.match(preview, /openrouter budget.*30%/);
+});
+
 test("preview immediately reflects the draft master enabled toggle", () => {
   const disabled = structuredClone(DEFAULT_STATUSLINE_SETTINGS);
   disabled.enabled = false;

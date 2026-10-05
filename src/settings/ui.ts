@@ -35,12 +35,14 @@ export const ROOT_ROWS = [
   { id: "providers", label: "Statusline & Providers" },
   { id: "separators", label: "Display" },
   { id: "emojis", label: "Icons" },
+  { id: "export", label: "Export settings (copy saved JSON)" },
+  { id: "import", label: "Import settings (file path or JSON)" },
   { id: "reset", label: "Reset all settings to default" },
 ] as const;
 
 export type RootRowId = (typeof ROOT_ROWS)[number]["id"];
 export type DirtyChoice = "save" | "discard" | "cancel";
-export type UiAction = "none" | "open" | "close" | "confirm-close";
+export type UiAction = "none" | "open" | "close" | "confirm-close" | "export" | "import";
 
 export interface SettingsUiState {
   original: StatuslineSettings;
@@ -347,6 +349,7 @@ export function routeSettingsKey(
   if (key !== "Enter") return { state, action: "none" };
   const row = ROOT_ROWS[selected];
   if (row.id === "reset") return { state: resetDraft(state), action: "none" };
+  if (row.id === "export" || row.id === "import") return { state, action: row.id };
   return { state: { ...state, openRow: row.id, selected: 0 }, action: "open" };
 }
 

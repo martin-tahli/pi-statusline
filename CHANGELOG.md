@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0
+
+- Add statusline-only settings import/export: copy saved JSON to the terminal clipboard, import JSON or a file path, confirm replacement, back up existing settings, and apply changes immediately.
+- Preserve unsaved edits when import is cancelled or fails.
+- Hide missing subscription-quota notices for API-only and local providers while retaining actual finite API key budgets.
+- Cover zero-usage Anthropic 5-hour windows and settings transfer with regression tests. Zero windows remain configurable through Show zero.
+
 ## 0.11.0
 
 - Group settings into small category menus; add direct Ctrl+S saving, page navigation, readable provider summaries, Unicode-safe editing, and time/token-ledger icon controls.
